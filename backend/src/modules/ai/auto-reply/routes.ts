@@ -15,6 +15,7 @@ import {
   type AutoReplyConfigInput,
 } from './config-service.js';
 import { generateDraftForMessage, expireStaleDrafts } from './draft-service.js';
+import { invalidateDirectConfigCache, cancelAllDirectJobs } from './direct-service.js';
 
 const SKIP_LABELS: Record<string, string> = {
   disabled: 'Tính năng đang tắt',
@@ -51,10 +52,107 @@ export async function autoReplyRoutes(app: FastifyInstance) {
       const body = (request.body ?? {}) as AutoReplyConfigInput;
       const invalid = validateConfigInput(body);
       if (invalid) return reply.status(400).send({ error: invalid });
-      return await updateAutoReplyConfig(request.user!.orgId, body);
+      const saved = await updateAutoReplyConfig(request.user!.orgId, body);
+      invalidateDirectConfigCache(request.user!.orgId);
+      if (body.directEnabled === false) cancelAllDirectJobs();
+      return saved;
     } catch (err) {
       logger.error('[auto-reply] lưu cấu hình lỗi:', err);
       return reply.status(500).send({ error: 'Không lưu được cấu hình' });
+    }
+  });
+
+  /* ── AI tự gửi chat 1-1 ────────────────────────────────────────────────── */
+
+  app.get('/api/v1/auto-reply/direct/overview', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const orgId = request.user!.orgId;
+      const vn = new Date(Date.now() + 7 * 3600_000);
+      const dayStart = new Date(Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate()) - 7 * 3600_000);
+      const [grouped, hourSent, recent, rules] = await Promise.all([
+        prisma.directAutoReplyLog.groupBy({ by: ['decision'], where: { orgId, createdAt: { gte: dayStart } }, _count: true }),
+        prisma.directAutoReplyLog.count({ where: { orgId, decision: 'sent', createdAt: { gte: new Date(Date.now() - 3_600_000) } } }),
+        prisma.directAutoReplyLog.findMany({
+          where: { orgId, decision: { in: ['sent', 'held', 'failed'] } },
+          orderBy: { createdAt: 'desc' }, take: 40,
+          select: { id: true, conversationId: true, decision: true, reason: true, content: true, latencyMs: true, createdAt: true },
+        }),
+        prisma.directAutoReplyRule.groupBy({ by: ['enabled'], where: { orgId }, _count: true }),
+      ]);
+      const convs = await prisma.conversation.findMany({
+        where: { id: { in: [...new Set(recent.map((r) => r.conversationId))] } },
+        select: { id: true, contact: { select: { fullName: true, crmName: true } } },
+      });
+      const nameOf = new Map(convs.map((c) => [c.id, c.contact?.crmName || c.contact?.fullName || 'Khách']));
+      const count = (d: string) => grouped.find((g) => g.decision === d)?._count ?? 0;
+      return {
+        today: { sent: count('sent'), held: count('held'), failed: count('failed'), skipped: count('skipped') },
+        sentLastHour: hourSent,
+        rulesOn: rules.find((r) => r.enabled)?._count ?? 0,
+        rulesOff: rules.find((r) => !r.enabled)?._count ?? 0,
+        recent: recent.map((r) => ({ ...r, contactName: nameOf.get(r.conversationId) || 'Khách' })),
+      };
+    } catch (err) {
+      logger.error('[direct-reply] đọc tổng quan lỗi:', err);
+      return reply.status(500).send({ error: 'Không đọc được tổng quan' });
+    }
+  });
+
+  /** Danh sách chat 1-1 kèm trạng thái bật/tắt riêng, để chọn khách nào cho AI tự gửi. */
+  app.get('/api/v1/auto-reply/direct/conversations', async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const orgId = request.user!.orgId;
+      const { q = '', onlyRules = '' } = request.query as { q?: string; onlyRules?: string };
+      const cfg = await getAutoReplyConfig(orgId);
+      const term = q.trim();
+      const ruleRows = await prisma.directAutoReplyRule.findMany({ where: { orgId }, select: { conversationId: true, enabled: true } });
+      const ruleOf = new Map(ruleRows.map((r) => [r.conversationId, r.enabled]));
+      const where: Record<string, unknown> = { orgId, threadType: 'user' };
+      if (onlyRules === '1') where.id = { in: ruleRows.map((r) => r.conversationId) };
+      if (term) where.contact = { OR: [{ fullName: { contains: term, mode: 'insensitive' } }, { crmName: { contains: term, mode: 'insensitive' } }, { phone: { contains: term } }] };
+      const rows = await prisma.conversation.findMany({
+        where, orderBy: { lastMessageAt: 'desc' }, take: 60,
+        select: { id: true, lastMessageAt: true, zaloAccount: { select: { displayName: true } }, contact: { select: { fullName: true, crmName: true } } },
+      });
+      return {
+        mode: cfg.directMode,
+        items: rows.map((c) => {
+          const rule = ruleOf.has(c.id) ? ruleOf.get(c.id)! : null;
+          return {
+            conversationId: c.id,
+            name: c.contact?.crmName || c.contact?.fullName || 'Khách',
+            account: c.zaloAccount?.displayName || '',
+            lastMessageAt: c.lastMessageAt,
+            rule, // true = bật riêng, false = tắt riêng, null = theo chế độ chung
+            effective: cfg.directMode === 'all' ? rule !== false : rule === true,
+          };
+        }),
+      };
+    } catch (err) {
+      logger.error('[direct-reply] đọc danh sách lỗi:', err);
+      return reply.status(500).send({ error: 'Không đọc được danh sách' });
+    }
+  });
+
+  /** enabled: true | false = ghi đè riêng; null = bỏ ghi đè, theo chế độ chung. */
+  app.put('/api/v1/auto-reply/direct/conversations/:id', { preHandler: requireRole('owner', 'admin') }, async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const orgId = request.user!.orgId;
+      const { id } = request.params as { id: string };
+      const { enabled } = (request.body ?? {}) as { enabled?: boolean | null };
+      if (enabled !== null && typeof enabled !== 'boolean') return reply.status(400).send({ error: 'enabled phải là true, false hoặc null' });
+      const conv = await prisma.conversation.findFirst({ where: { id, orgId, threadType: 'user' }, select: { id: true } });
+      if (!conv) return reply.status(404).send({ error: 'Không tìm thấy chat riêng' });
+      if (enabled === null) await prisma.directAutoReplyRule.deleteMany({ where: { conversationId: id } });
+      else await prisma.directAutoReplyRule.upsert({
+        where: { conversationId: id },
+        create: { orgId, conversationId: id, enabled, updatedById: request.user!.id },
+        update: { enabled, updatedById: request.user!.id },
+      });
+      return { conversationId: id, rule: enabled };
+    } catch (err) {
+      logger.error('[direct-reply] lưu quy tắc lỗi:', err);
+      return reply.status(500).send({ error: 'Không lưu được' });
     }
   });
 

@@ -23,6 +23,14 @@ export type AutoReplyConfigShape = {
   blockedKeywords: string[];
   extraInstruction: string | null;
   groupEnabled: boolean;
+  directEnabled: boolean;
+  directMode: 'selected' | 'all';
+  directMaxPerConvPerDay: number;
+  directMaxPerHour: number;
+  directMaxPerDay: number;
+  directStaffPauseMin: number;
+  directDelayMinSec: number;
+  directDelayMaxSec: number;
 };
 
 function normalize(row: {
@@ -30,6 +38,9 @@ function normalize(row: {
   maxDraftsPerDay: number; minGapSeconds: number; skipIfStaffRepliedWithinMin: number;
   draftTtlMinutes: number; blockedKeywords: unknown; extraInstruction: string | null;
   groupEnabled: boolean;
+  directEnabled: boolean; directMode: string; directMaxPerConvPerDay: number;
+  directMaxPerHour: number; directMaxPerDay: number; directStaffPauseMin: number;
+  directDelayMinSec: number; directDelayMaxSec: number;
 }): AutoReplyConfigShape {
   return {
     enabled: row.enabled,
@@ -43,6 +54,14 @@ function normalize(row: {
     blockedKeywords: Array.isArray(row.blockedKeywords) ? (row.blockedKeywords as string[]) : [],
     extraInstruction: row.extraInstruction,
     groupEnabled: row.groupEnabled,
+    directEnabled: row.directEnabled,
+    directMode: row.directMode === 'all' ? 'all' : 'selected',
+    directMaxPerConvPerDay: row.directMaxPerConvPerDay,
+    directMaxPerHour: row.directMaxPerHour,
+    directMaxPerDay: row.directMaxPerDay,
+    directStaffPauseMin: row.directStaffPauseMin,
+    directDelayMinSec: row.directDelayMinSec,
+    directDelayMaxSec: row.directDelayMaxSec,
   };
 }
 
@@ -87,6 +106,19 @@ export function validateConfigInput(input: AutoReplyConfigInput): string | null 
   if (input.groupEnabled !== undefined && typeof input.groupEnabled !== 'boolean') {
     return 'Công tắc nhóm phải là true hoặc false';
   }
+  if (input.directEnabled !== undefined && typeof input.directEnabled !== 'boolean') {
+    return 'Công tắc tự gửi chat riêng phải là true hoặc false';
+  }
+  if (input.directMode !== undefined && input.directMode !== 'selected' && input.directMode !== 'all') {
+    return 'Chế độ tự gửi chỉ nhận selected hoặc all';
+  }
+  const intIn = (v: number | undefined, min: number, max: number) => v === undefined || (Number.isInteger(v) && v >= min && v <= max);
+  if (!intIn(input.directMaxPerConvPerDay, 1, 50)) return 'Số tin AI tự gửi mỗi khách mỗi ngày phải từ 1 đến 50';
+  if (!intIn(input.directMaxPerHour, 1, 300)) return 'Số tin AI tự gửi mỗi giờ phải từ 1 đến 300';
+  if (!intIn(input.directMaxPerDay, 1, 2000)) return 'Số tin AI tự gửi mỗi ngày phải từ 1 đến 2000';
+  if (!intIn(input.directStaffPauseMin, 0, 1440)) return 'Thời gian AI nghỉ khi nhân viên gõ tay phải từ 0 đến 1440 phút';
+  if (!intIn(input.directDelayMinSec, 5, 600) || !intIn(input.directDelayMaxSec, 5, 900)) return 'Thời gian chờ trước khi gửi phải từ 5 đến 900 giây';
+  if ((input.directDelayMinSec ?? 0) > (input.directDelayMaxSec ?? 900)) return 'Thời gian chờ tối thiểu không được lớn hơn tối đa';
   if (input.extraInstruction !== undefined && input.extraInstruction !== null && input.extraInstruction.length > 2000) {
     return 'Lời dặn riêng tối đa 2000 ký tự';
   }
@@ -109,6 +141,14 @@ export async function updateAutoReplyConfig(orgId: string, input: AutoReplyConfi
       blockedKeywords: input.blockedKeywords,
       extraInstruction: input.extraInstruction,
       groupEnabled: input.groupEnabled,
+      directEnabled: input.directEnabled,
+      directMode: input.directMode,
+      directMaxPerConvPerDay: input.directMaxPerConvPerDay,
+      directMaxPerHour: input.directMaxPerHour,
+      directMaxPerDay: input.directMaxPerDay,
+      directStaffPauseMin: input.directStaffPauseMin,
+      directDelayMinSec: input.directDelayMinSec,
+      directDelayMaxSec: input.directDelayMaxSec,
     },
   });
   return normalize(updated);

@@ -253,8 +253,8 @@ async function handleCommand(orgId: string, token: string, chatId: number, text:
 
 async function handleCallback(orgId: string, token: string, chatId: number, data: string) {
   if (data === 'stop_all') {
-    await prisma.autoReplyConfig.updateMany({ where: { orgId }, data: { groupEnabled: false } });
-    return send(token, chatId, '🔴 Đã DỪNG AI ở mọi nhóm.');
+    await prisma.autoReplyConfig.updateMany({ where: { orgId }, data: { groupEnabled: false, directEnabled: false } });
+    return send(token, chatId, '🔴 Đã DỪNG AI tự gửi ở mọi nhóm và chat riêng. Bật lại chat riêng trong Cài đặt.');
   }
   if (data === 'start_all') {
     await prisma.autoReplyConfig.updateMany({ where: { orgId }, data: { groupEnabled: true } });

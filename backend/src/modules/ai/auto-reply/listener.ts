@@ -11,6 +11,7 @@ import { generateDraftForMessage } from './draft-service.js';
 import { isGroupWatched, scheduleGroupEvaluation } from './group-service.js';
 import { startBrainScheduler } from './brain-service.js';
 import { startAutoEnrollScheduler } from './auto-enroll-service.js';
+import { isDirectWatched, scheduleDirectEvaluation } from './direct-service.js';
 import { startTelegramAssistant } from '../telegram/telegram-assistant.js';
 
 let started = false;
@@ -45,6 +46,16 @@ export function startAutoReplyListener(): void {
       logger.error(`[group-auto-reply] kiểm tra nhóm lỗi conv=${payload.conversationId}:`, err);
     }
 
+    /* Chat 1-1 thuộc diện AI tự gửi → hẹn giờ trả lời thật, không soạn nháp riêng. */
+    try {
+      if (await isDirectWatched(event.orgId, payload.conversationId)) {
+        await scheduleDirectEvaluation(event.orgId, payload.conversationId, payload.messageId);
+        return;
+      }
+    } catch (err) {
+      logger.error(`[direct-reply] kiểm tra chat riêng lỗi conv=${payload.conversationId}:`, err);
+    }
+
     try {
       const result = await generateDraftForMessage({
         orgId: event.orgId,
@@ -66,5 +77,5 @@ export function startAutoReplyListener(): void {
   startBrainScheduler();
   startAutoEnrollScheduler();
   startTelegramAssistant();
-  logger.info('[auto-reply] listener đã bật — nháp cho chat 1-1, tự trả lời cho nhóm được chỉ định');
+  logger.info('[auto-reply] listener đã bật — nháp hoặc tự gửi cho chat 1-1, tự trả lời cho nhóm được chỉ định');
 }

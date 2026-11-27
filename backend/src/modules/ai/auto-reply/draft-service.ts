@@ -45,7 +45,7 @@ function startOfVnDay(now = new Date()) {
 }
 
 /** AI hay bọc JSON trong ```json … ``` hoặc kèm lời dẫn — gỡ ra trước khi parse. */
-function parseAiJson(raw: string): { reply: string; rationale?: string; playbookUsed?: string[] } | null {
+export function parseAiJson(raw: string): { reply: string; rationale?: string; playbookUsed?: string[] } | null {
   let text = raw.trim();
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fence) text = fence[1].trim();

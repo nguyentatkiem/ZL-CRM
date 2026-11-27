@@ -2365,6 +2365,21 @@ model AutoReplyConfig {
   autoEnrollGroups  Boolean @default(false) @map("auto_enroll_groups")
   autoEnrollExclude Json    @default("[]") @map("auto_enroll_exclude") // id nhóm không bao giờ tự bật
 
+  // ── AI TỰ GỬI cho chat 1-1 (khác phần nháp ở trên: ở đây AI gửi thẳng cho khách) ──
+  // Mặc định TẮT. Cần `enabled` (động cơ nháp) bật mới chạy được.
+  directEnabled Boolean @default(false) @map("direct_enabled")
+  // selected = chỉ hội thoại được bật riêng; all = mọi hội thoại 1-1 trừ hội thoại bị tắt riêng.
+  directMode String @default("selected") @map("direct_mode")
+  // Trần chống spam / chống khoá nick.
+  directMaxPerConvPerDay Int @default(6) @map("direct_max_per_conv_per_day")
+  directMaxPerHour       Int @default(30) @map("direct_max_per_hour")
+  directMaxPerDay        Int @default(150) @map("direct_max_per_day")
+  // Người thật vừa gõ tay trong hội thoại → AI nghỉ chừng này phút.
+  directStaffPauseMin Int @default(120) @map("direct_staff_pause_min")
+  // Chờ ngẫu nhiên trước khi gửi cho giống người nhắn (giây). Tin mới đến thì đếm lại.
+  directDelayMinSec Int @default(20) @map("direct_delay_min_sec")
+  directDelayMaxSec Int @default(60) @map("direct_delay_max_sec")
+
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -2463,6 +2478,12 @@ model GroupAutoReplyRule {
   // thật trả lời, KHÔNG bịa. Tin dồn dập được gộp thành một tin gọi tên từng người.
   alwaysReply Boolean @default(false) @map("always_reply")
 
+  // Độ sâu câu trả lời:
+  //   short — nhắn như người thật trong nhóm, 1 tới 2 câu (mặc định)
+  //   deep  — trả lời có chiều sâu: khung tư duy, phân tầng nguyên nhân, ví dụ vận hành.
+  //           Sâu ở LẬP LUẬN, không phải sâu bằng cách bịa số liệu hay trích dẫn nghiên cứu.
+  answerDepth String @default("short") @map("answer_depth")
+
   // Danh tính + xưng hô. Tin gửi đi dưới nick của ai thì AI phải nói ĐÚNG vai người
   // đó — vd giảng viên thì tự xưng "Thầy", không xưng "em" như trợ lý, và không được
   // nhắc tới chính mình ở ngôi thứ ba ("để Thầy trả lời").
@@ -2533,4 +2554,40 @@ model GroupKnowledge {
 
   @@index([conversationId, enabled, updatedAt])
   @@map("group_knowledge")
+}
+
+
+// Bật/tắt riêng AI tự gửi cho từng hội thoại 1-1 (ghi đè directMode của tổ chức).
+model DirectAutoReplyRule {
+  id             String   @id @default(uuid())
+  orgId          String   @map("org_id")
+  conversationId String   @unique @map("conversation_id")
+  enabled        Boolean
+  updatedById    String?  @map("updated_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([orgId, enabled])
+  @@map("direct_auto_reply_rules")
+}
+
+// Nhật ký mọi lần AI xét tin 1-1: gửi, giữ lại cho người duyệt, bỏ qua, lỗi.
+model DirectAutoReplyLog {
+  id              String  @id @default(uuid())
+  orgId           String  @map("org_id")
+  conversationId  String  @map("conversation_id")
+  sourceMessageId String? @map("source_message_id")
+
+  // sent | held | skipped | failed
+  decision  String
+  reason    String?
+  content   String? @db.Text
+  zaloMsgId String? @map("zalo_msg_id")
+  latencyMs Int?    @map("latency_ms")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([orgId, createdAt])
+  @@index([conversationId, decision, createdAt])
+  @@map("direct_auto_reply_logs")
 }

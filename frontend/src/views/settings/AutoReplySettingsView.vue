@@ -12,9 +12,11 @@
       <p>
         AI đọc lịch sử chat, hồ sơ khách và kho kịch bản bên dưới rồi soạn sẵn câu trả lời.
         Nháp hiện ngay trong khung chat — nhân viên đọc lại rồi mới bấm gửi.
-        <strong>Phần mềm không tự gửi tin cho khách.</strong>
+        Khối "AI tự gửi" bên dưới cho phép AI gửi thẳng cho khách được chọn, mặc định tắt.
       </p>
     </div>
+
+    <DirectAutoReplyCard />
 
     <v-alert v-if="loadError" type="error" density="compact" class="mb-4">{{ loadError }}</v-alert>
 
@@ -199,6 +201,7 @@
 import { ref, reactive, onMounted } from 'vue';
 import { api } from '@/api';
 import { useToast } from '@/composables/use-toast';
+import DirectAutoReplyCard from '@/components/settings/DirectAutoReplyCard.vue';
 
 interface PlaybookEntry {
   id: string;
@@ -268,8 +271,10 @@ async function loadAll() {
 async function save() {
   saving.value = true;
   try {
+    // Khối "AI tự gửi" và công tắc nhóm có nơi quản lý riêng: không gửi lại giá trị cũ đè lên.
+    const own = Object.fromEntries(Object.entries(config).filter(([k]) => !k.startsWith('direct') && k !== 'groupEnabled'));
     const res = await api.put('/auto-reply/config', {
-      ...config,
+      ...own,
       extraInstruction: config.extraInstruction?.trim() ? config.extraInstruction : null,
     });
     Object.assign(config, res.data, { extraInstruction: res.data.extraInstruction ?? '' });
