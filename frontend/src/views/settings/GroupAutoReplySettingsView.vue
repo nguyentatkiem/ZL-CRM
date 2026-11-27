@@ -148,6 +148,7 @@
               <td class="text-center gar-muted">{{ g.members ?? '—' }}</td>
               <td class="gar-muted">
                 <span v-if="g.alwaysReply" class="gar-tag-always">Luôn trả lời</span>
+                <span v-if="g.answerDepth === 'deep'" class="gar-tag-always">Trả lời sâu</span>
                 <template v-else>{{ modeLabel(g.triggerMode) }}</template>
               </td>
               <td class="text-center">{{ g.sentLast24h }}</td>
@@ -212,6 +213,14 @@
           <p class="gar-muted gar-small mb-3" style="margin-left: 4px;">
             Luôn trả lời: mọi tin đều được đáp. Câu không có thông tin thì AI ghi nhận và hẹn người thật trả lời,
             không bịa. Nhiều người hỏi dồn thì gộp thành một tin gọi tên từng người.
+          </p>
+
+          <v-switch v-model="deepAnswer" color="deep-orange" inset hide-details class="mb-1"
+            :label="deepAnswer ? 'Trả lời sâu — hợp nhóm đào tạo, hội thảo' : 'Trả lời ngắn như nhắn tin thường'" />
+          <p class="gar-muted gar-small mb-3" style="margin-left: 4px;">
+            Trả lời sâu: câu hỏi chuyên môn được trả lời 5 tới 12 câu, có khung tư duy và việc làm được ngay,
+            thay vì một hai câu ghi nhận. Câu chào hỏi vẫn đáp ngắn. AI vẫn bị cấm dẫn tên nghiên cứu,
+            tên sách hay con số mà nguồn không có, kể cả khi nghe hợp lý.
           </p>
 
           <div class="gar-label">Khi nào AI mới xét tin</div>
@@ -340,6 +349,7 @@ interface GroupRow {
   enabled: boolean;
   triggerMode: TriggerMode;
   alwaysReply: boolean;
+  answerDepth?: 'short' | 'deep';
   enrolledBy: string | null;
   sentLast24h: number;
 }
@@ -415,6 +425,7 @@ const rule = reactive({
   hourEnd: 22,
   quoteOriginal: true,
   alwaysReply: false,
+  answerDepth: 'short' as 'short' | 'deep',
   speakerRole: '' as string | null,
   selfPronoun: '' as string | null,
   groupPronoun: '' as string | null,
@@ -514,6 +525,12 @@ function applyPreset(pr: typeof personaPresets[number]) {
 function isPreset(pr: typeof personaPresets[number]) {
   return rule.selfPronoun === pr.self && rule.groupPronoun === pr.group && rule.memberPronoun === pr.member;
 }
+/* Công tắc hiển thị dạng bật/tắt, nhưng gửi lên server là chuỗi short/deep. */
+const deepAnswer = computed({
+  get: () => rule.answerDepth === 'deep',
+  set: (v: boolean) => { rule.answerDepth = v ? 'deep' : 'short'; },
+});
+
 const saving = ref(false);
 const formError = ref('');
 const dryRunning = ref(false);
@@ -653,6 +670,7 @@ async function saveRule() {
     current.value.enabled = !!res.data.enabled;
     current.value.triggerMode = res.data.triggerMode;
     current.value.alwaysReply = !!res.data.alwaysReply;
+    current.value.answerDepth = res.data.answerDepth;
     toast.push('Đã lưu cấu hình nhóm', 'success');
     dialog.value = false;
   } catch (err) {

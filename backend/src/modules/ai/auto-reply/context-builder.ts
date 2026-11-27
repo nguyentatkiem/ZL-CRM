@@ -46,7 +46,7 @@ export function matchesAnyKeyword(text: string, keywords: string[]): string | nu
 export type PlaybookSnippet = { title: string; category: string | null; content: string };
 
 /** Chọn mục kịch bản cho một tin: mục khớp từ khoá lên trước, rồi tới mục ưu tiên cao. */
-export async function pickPlaybook(orgId: string, incomingText: string, limit = PLAYBOOK_LIMIT): Promise<PlaybookSnippet[]> {
+export async function pickPlaybook(orgId: string, incomingText: string, limit = PLAYBOOK_LIMIT, onlyMatched = false): Promise<PlaybookSnippet[]> {
   const rows = await prisma.salesPlaybookEntry.findMany({
     where: { orgId, enabled: true },
     orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
@@ -56,7 +56,8 @@ export async function pickPlaybook(orgId: string, incomingText: string, limit = 
     const keywords = Array.isArray(row.keywords) ? (row.keywords as string[]) : [];
     return { row, matched: keywords.length > 0 && !!matchesAnyKeyword(incomingText, keywords) };
   });
-  return [...scored.filter((s) => s.matched), ...scored.filter((s) => !s.matched)]
+  // onlyMatched: nhóm đông người không được nhận kịch bản lệch chủ đề (vd kịch bản bán máy chen vào câu hỏi giờ giải lao).
+  return [...scored.filter((s) => s.matched), ...(onlyMatched ? [] : scored.filter((s) => !s.matched))]
     .slice(0, limit)
     .map(({ row }) => ({ title: row.title, category: row.category, content: clip(row.content, PLAYBOOK_CHARS) }));
 }

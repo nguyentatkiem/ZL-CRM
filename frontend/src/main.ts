@@ -7,6 +7,7 @@ import { setFeatures } from './plugin-api';
 import './assets/tokens.css';
 import './assets/main.css';
 import './assets/rbac-page.css';
+import './assets/premium.css';
 
 const app = createApp(App);
 app.use(createPinia());

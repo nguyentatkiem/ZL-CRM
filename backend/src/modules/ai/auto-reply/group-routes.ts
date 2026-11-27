@@ -87,7 +87,7 @@ export async function groupAutoReplyRoutes(app: FastifyInstance) {
         select: {
           id: true, groupName: true, groupAvatarUrl: true, groupMembersCount: true, lastMessageAt: true,
           zaloAccount: { select: { id: true, displayName: true, privacyMode: true } },
-          groupAutoReplyRule: { select: { enabled: true, triggerMode: true, alwaysReply: true, enrolledBy: true } },
+          groupAutoReplyRule: { select: { enabled: true, triggerMode: true, alwaysReply: true, answerDepth: true, enrolledBy: true } },
         },
       });
 
@@ -110,6 +110,7 @@ export async function groupAutoReplyRoutes(app: FastifyInstance) {
         enabled: g.groupAutoReplyRule?.enabled ?? false,
         triggerMode: g.groupAutoReplyRule?.triggerMode ?? 'question',
         alwaysReply: g.groupAutoReplyRule?.alwaysReply ?? false,
+        answerDepth: g.groupAutoReplyRule?.answerDepth ?? 'short',
         enrolledBy: g.groupAutoReplyRule?.enrolledBy ?? null,
         sentLast24h: sent24h.get(g.id) ?? 0,
       }));

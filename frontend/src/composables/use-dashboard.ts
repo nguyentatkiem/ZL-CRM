@@ -66,3 +66,45 @@ export function useDashboard() {
     loading, fetchAll,
   };
 }
+
+/* ── Trang chủ bản mới: 1 lần gọi /dashboard/overview ── */
+export interface DashboardOverview {
+  generatedAt: string;
+  kpi: {
+    messagesIn: number; messagesInYesterday: number;
+    messagesOut: number; messagesOutYesterday: number;
+    aiReplies: number;
+    activeConversations: number; activeConversationsYesterday: number;
+    waitingReply: number; waitingReplyAll: number; appointmentsToday: number;
+    newContactsThisWeek: number; totalContacts: number;
+  };
+  daily: { date: string; received: number; sent: number; ai: number }[];
+  hourly: { hour: number; today: number; yesterday: number }[];
+  topGroups: { id: string; name: string; members: number | null; messages: number }[];
+  waiting: { conversationId: string; name: string; preview: string | null; unread: number; minutes: number; account: string | null }[];
+  accounts: { connected: number; total: number };
+  ai: { sent: number; skipped: number; errors: number; lastAt: string | null };
+  alerts: { level: 'critical' | 'warning' | 'info'; title: string; detail: string; to?: string }[];
+}
+
+export function useDashboardOverview() {
+  const overview = ref<DashboardOverview | null>(null);
+  const loading = ref(false);
+  const error = ref('');
+
+  async function fetchOverview() {
+    loading.value = true;
+    error.value = '';
+    try {
+      const res = await api.get('/dashboard/overview');
+      overview.value = res.data;
+    } catch (err) {
+      console.error('Dashboard overview error:', err);
+      error.value = 'Không tải được số liệu trang chủ';
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  return { overview, loading, error, fetchOverview };
+}

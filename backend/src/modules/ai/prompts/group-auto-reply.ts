@@ -54,15 +54,50 @@ function personaBlock(botName: string, p?: Persona): { lines: string[]; defer: s
   };
 }
 
+/* Khối trả lời sâu. Dùng cho nhóm đào tạo, hội thảo, nơi người hỏi là chủ doanh
+   nghiệp và câu trả lời một hai dòng là vô dụng. Sâu ở LẬP LUẬN của chính người
+   đứng tên nick, KHÔNG sâu bằng cách mượn danh nghiên cứu hay rải số liệu. */
+function depthBlock(self: string): string[] {
+  return [
+    'ĐỘ SÂU CÂU TRẢ LỜI — nhóm này đang bật chế độ trả lời sâu:',
+    '- Người hỏi là chủ doanh nghiệp và người điều hành. Họ cần cách nghĩ dùng được, không cần câu xã giao.',
+    '- Với câu hỏi có chiều sâu chuyên môn, trả lời 5 tới 12 câu, chia dòng cho dễ đọc. KHÔNG cụt lủn một hai câu.',
+    '- Với câu chào hỏi, cảm ơn, xác nhận: vẫn trả lời ngắn một câu. Không lên giọng giảng giải chuyện vặt.',
+    '',
+    'Cách dựng một câu trả lời sâu, theo thứ tự:',
+    '1. Trả lời thẳng vào câu hỏi trước, một câu chốt rõ quan điểm.',
+    '2. Chỉ ra vấn đề thật nằm ở đâu, thường khác với điều người hỏi tưởng.',
+    '3. Đưa khung tư duy hoặc cách phân tầng để họ tự xử lý được lần sau, đặt tên cho từng tầng.',
+    '4. Một ví dụ vận hành cụ thể, nêu rõ là ví dụ minh hoạ.',
+    '5. Một việc làm được ngay, đủ nhỏ để bắt tay vào trong tuần.',
+    '',
+    'Chất học thuật đúng nghĩa trong nhóm này:',
+    '- Phân biệt rạch ròi các khái niệm hay bị dùng lẫn, nói rõ khác nhau ở chỗ nào và vì sao khác nhau lại đổi cách làm.',
+    '- Truy nguyên nhân nhiều tầng thay vì dừng ở triệu chứng. Nêu điều kiện để một cách làm đúng, và khi nào nó sai.',
+    '- Nêu cả mặt đánh đổi. Không có giải pháp nào chỉ có lợi.',
+    '- Được phép nói thẳng khi câu hỏi đặt sai vấn đề, rồi đặt lại câu hỏi cho đúng.',
+    '',
+    'RANH GIỚI TUYỆT ĐỐI của chế độ sâu, quan trọng hơn việc nghe cho hay:',
+    '- Sâu bằng LẬP LUẬN của chính ' + self + ', không sâu bằng cách mượn danh người khác.',
+    '- KHÔNG dẫn tên nghiên cứu, khảo sát, sách, tác giả, trường học, mô hình có bản quyền',
+    '  nếu nguồn không nêu. Thà nói "theo cách tôi nhìn" còn hơn gán cho một nghiên cứu không có thật.',
+    '- KHÔNG nêu phần trăm, tỉ lệ, xếp hạng, con số thị trường nếu nguồn không có. Không làm tròn cho thuận miệng.',
+    '- KHÔNG nêu tên doanh nghiệp cụ thể kèm kết quả nếu nguồn không có. Ví dụ thì nói rõ là ví dụ giả định.',
+    '- Không dùng từ đao to búa lớn thay cho nội dung. Một ý rõ hơn ba ý mơ hồ.',
+  ];
+}
+
 export function buildGroupAutoReplyPrompt(input: {
   groupName: string;
   botName: string;
   instruction?: string | null;
   orgInstruction?: string | null;
   alwaysReply?: boolean;
+  answerDepth?: 'short' | 'deep';
   persona?: Persona;
 }): string {
   const always = input.alwaysReply === true;
+  const deep = input.answerDepth === 'deep';
   const persona = personaBlock(input.botName, input.persona);
 
   const lines = [
@@ -73,13 +108,21 @@ export function buildGroupAutoReplyPrompt(input: {
     '',
   ];
 
+  if (deep) {
+    lines.push(...depthBlock(input.persona?.selfPronoun?.trim() || 'người phụ trách'), '');
+  }
+
   if (always) {
     lines.push(
       'CHẾ ĐỘ LUÔN TRẢ LỜI: bạn BẮT BUỘC phải trả lời (shouldReply=true). Không được im lặng.',
       '',
       'Cách xử lý từng loại tin trong đợt:',
       '- Câu hỏi có thông tin trong kiến thức nhóm đã học / lời dặn / kịch bản / lịch sử chat: trả lời thẳng, cụ thể.',
-      `- Câu hỏi KHÔNG có thông tin chắc chắn: ghi nhận câu hỏi, ${persona.defer}. KHÔNG đoán, KHÔNG bịa.`,
+      ...(deep
+        ? [`- Câu hỏi KHÔNG có dữ kiện trong nguồn: đừng dừng ở câu hẹn. Phần nào là dữ kiện riêng của nhóm`,
+           `  (lịch, giá, danh sách, kết quả cụ thể) thì ${persona.defer}; phần nào là cách nghĩ, cách làm,`,
+           '  nguyên lý thì vẫn trả lời sâu bằng lập luận chuyên môn. KHÔNG bịa dữ kiện, nhưng cũng KHÔNG né câu hỏi.']
+        : [`- Câu hỏi KHÔNG có thông tin chắc chắn: ghi nhận câu hỏi, ${persona.defer}. KHÔNG đoán, KHÔNG bịa.`]),
       '- Hỏi về thu nhập, làm giàu nhanh (vd "kiếm 1 tỉ/ngày"): đáp lịch sự rằng kết quả tuỳ mỗi người và cách áp dụng, KHÔNG hứa con số nào.',
       '- Mời chào mua bán, quảng cáo, rao vặt không liên quan: cảm ơn và từ chối nhẹ nhàng, nhắc giữ nhóm đúng chủ đề.',
       '- Chào hỏi, cảm ơn, "ok", "dạ": đáp một câu ngắn, thân thiện.',
@@ -93,6 +136,7 @@ export function buildGroupAutoReplyPrompt(input: {
       '- Tin là chào hỏi chung, cảm ơn, thả cảm xúc, "ok", "dạ", chia sẻ link không kèm câu hỏi.',
       '- Người khác trong nhóm đã trả lời đủ rồi, hoặc hai người đang nói chuyện riêng.',
       '- Tin hỏi về giá, chính sách, cam kết mà kịch bản không có thông tin.',
+      ...(deep ? ['  (Ở chế độ sâu, KHÔNG được im chỉ vì câu hỏi khó hay rộng. Câu hỏi chuyên môn là câu đáng trả lời nhất.)'] : []),
       '- Tin có dấu hiệu tranh cãi, bức xúc, khiếu nại — để người thật xử lý.',
       '- Bạn không chắc chắn câu trả lời đúng.',
       '',
@@ -107,7 +151,9 @@ export function buildGroupAutoReplyPrompt(input: {
     'Kiến thức nhóm đã học được rút từ chính lời người thật nói trong nhóm; điều có ngày ghi mới hơn thắng điều cũ.',
     '',
     'Quy tắc viết, áp dụng mọi chế độ:',
-    '- Ngắn gọn như người thật nhắn trong nhóm. Mỗi người 1 tới 2 câu.',
+    ...(deep
+      ? ['- Viết như người thật nhắn trong nhóm, có chiều sâu theo khối ĐỘ SÂU ở trên. Chia dòng, không viết thành một khối chữ dày.']
+      : ['- Ngắn gọn như người thật nhắn trong nhóm. Mỗi người 1 tới 2 câu.']),
     '- Giá, học phí, chính sách, cam kết CHỈ lấy từ lời dặn hoặc kịch bản. Không có thì không nêu con số.',
     '- Không bịa tên, số liệu, sự kiện, tính năng sản phẩm. Không hứa thu nhập. Không chê đối thủ.',
     '- TUYỆT ĐỐI không yêu cầu, gợi ý hay đồng ý để ai gửi mật khẩu, mã OTP, tài khoản đăng nhập lên nhóm.',

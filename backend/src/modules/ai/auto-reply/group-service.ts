@@ -44,6 +44,11 @@ const DEBOUNCE_MS = 12_000;
 export type TriggerMode = 'mention' | 'question' | 'all';
 export const TRIGGER_MODES: TriggerMode[] = ['mention', 'question', 'all'];
 
+/* Độ sâu câu trả lời. 'deep' dùng cho nhóm đào tạo, hội thảo: trả lời có khung
+   tư duy và lập luận nhiều tầng, thay vì một hai câu ghi nhận. */
+export type AnswerDepth = 'short' | 'deep';
+export const ANSWER_DEPTHS: AnswerDepth[] = ['short', 'deep'];
+
 export type GroupRuleShape = {
   conversationId: string;
   enabled: boolean;
@@ -56,6 +61,7 @@ export type GroupRuleShape = {
   hourEnd: number;
   quoteOriginal: boolean;
   alwaysReply: boolean;
+  answerDepth: AnswerDepth;
   speakerRole: string | null;
   selfPronoun: string | null;
   groupPronoun: string | null;
@@ -74,6 +80,7 @@ export const DEFAULT_RULE: Omit<GroupRuleShape, 'conversationId'> = {
   hourEnd: 22,
   quoteOriginal: true,
   alwaysReply: false,
+  answerDepth: 'short',
   speakerRole: null,
   selfPronoun: null,
   groupPronoun: null,
@@ -184,7 +191,23 @@ function buildQuote(m: { zaloMsgId: string | null; senderUid: string | null; con
  * Prompt dặn thôi chưa đủ: khi bị thành viên hỏi thẳng, mô hình có thể khẳng
  * định mình là người thật, và còn bắt chước lời chối cũ nếu nó nằm trong lịch sử
  * nhóm. Nên kiểm bằng code, SAU khi AI viết, TRƯỚC khi gửi. */
-const IDENTITY_Q = /(\bbot\b|agent|\bai\b|tu dong|may tra loi|nguoi that|thay that|robot|chatgpt|tro ly ao)/;
+/* Câu hỏi DANH TÍNH: người ta đang hỏi "ai đang nhắn với tôi".
+   Không được khớp khi nhóm chỉ BÀN VỀ ai, bot, agent, tự động như một chủ đề hay
+   một sản phẩm — lớp dạy về AI nói những chữ đó suốt, khớp nhầm thì AI tự thú
+   nhận vô cớ và tin gửi ra chỉ còn mỗi dòng thú nhận. Vì vậy mỗi mẫu dưới đây
+   đều phải có dấu hiệu hỏi về NGƯỜI ĐANG TRẢ LỜI, không chỉ có từ khoá. */
+const IDENTITY_Q = new RegExp([
+  'co phai (la )?(bot|agent|robot|may|chatgpt|tro ly ao|nguoi that|thay that)',
+  'co phai (la )?ai (khong|a\\b|the|day|vay|nhi|ha)',
+  '(ai|bot|agent|robot|may|nguoi that|thay)[a-z ]{0,14}hay (la )?(ai|bot|agent|robot|may|nguoi that|thay|nguoi)',
+  'dang (noi chuyen|chat|nhan tin|trao doi|noi) voi (ai|bot|agent|robot|may|thay|nguoi)',
+  '(tin|cau tra loi|doan nay|tin nay|cai nay) (nay )?(la )?(cua )?(ai|bot|agent|robot|may) (tra loi|viet|go|nhan)',
+  '(la|do) (ai|bot|agent|robot|may|chatgpt) (tra loi|viet|go|nhan|rep)',
+  '(ai|bot|agent|robot|may) (dang )?(tra loi|rep|nhan) (hay|a\\b|the|day)',
+  '(thay|nguoi) that khong',
+  'that hay (ai|bot|agent|robot|may|gia)',
+  'phai (thay|nguoi) khong',
+].join('|'));
 const DENIAL = /(khong phai (la )?(agent|bot|ai|may|robot|tro ly)|chinh la thay|nguoi that|truc tiep nhan chinh la|khong phai bot|thay truc tiep (nhan|tra loi|go)|dang noi chuyen voi thay that|khong dung ai)/;
 
 export function asksIdentity(text: string) {
@@ -211,7 +234,10 @@ export function enforceHonesty(reply: string, batchText: string, self: string | 
     return honestLine(self, mention);
   });
   let text = lines.join('\n');
-  if (asksIdentity(batchText) && !/(\bai\b|tro ly)/.test(fold(text))) {
+  /* Dò xem câu trả lời đã thực sự nhận là AI chưa. Không dùng mỗi chữ "ai" vì
+     trong tiếng Việt "ai" còn nghĩa là người nào, câu "không ai bị bỏ lại" sẽ
+     bị tính nhầm là đã thú nhận. */
+  if (asksIdentity(batchText) && !/(tro ly ai|tro ly cua|la ai\b|\bbot\b|may tra loi)/.test(fold(text))) {
     text = `${text}\n${honestLine(self)}`;
     fixed = true;
   }
@@ -277,8 +303,12 @@ export function enforceNoCredentials(reply: string, self: string | null, names: 
 export async function verifyGrounding(input: {
   provider: string; apiKey: string; model: string;
   reply: string; sources: string; self: string | null;
+  /* Nhóm đang bật trả lời sâu: lập luận và khung tư duy KHÔNG bị coi là khẳng định
+     thiếu căn cứ, nhưng bịa nguồn học thuật thì bị bắt gắt hơn. */
+  deep?: boolean;
 }): Promise<{ ok: boolean; text: string; unsupported: string[] } | null> {
   const self = input.self || 'người phụ trách';
+  const deep = input.deep === true;
   const system = [
     'Bạn là người KIỂM DUYỆT một tin nhắn sắp được gửi vào nhóm Zalo thay mặt ' + self + '.',
     'Bạn nhận NGUỒN (kiến thức nhóm, kịch bản, lời dặn, lịch sử chat) và TIN SẮP GỬI.',
@@ -287,6 +317,19 @@ export async function verifyGrounding(input: {
     'Ví dụ cần bắt: có/không có ghi hình, giờ học, địa điểm, giá, học phí, ngày, tính năng sản phẩm,',
     '"sẽ gửi link", "sẽ có tài liệu", kết quả chắc chắn, bất kỳ con số nào.',
     'KHÔNG tính: lời chào, cảm ơn, lời khuyên chung, ý kiến, câu ghi nhận, câu hẹn "sẽ thông tin lại / sẽ giải đáp".',
+    ...(deep
+      ? [
+          '',
+          'TIN NÀY THUỘC NHÓM TRẢ LỜI SÂU. Thêm hai điều chỉnh:',
+          '- KHÔNG tính là thiếu căn cứ: khung tư duy, nguyên lý, cách phân tầng vấn đề, lập luận',
+          '  nhân quả, phân biệt khái niệm, ví dụ minh hoạ được nêu rõ là ví dụ giả định.',
+          '  Đây là quan điểm chuyên môn của ' + self + ', không phải khẳng định sự thật cần dẫn nguồn.',
+          '- BẮT GẮT HƠN với việc mượn danh nguồn bên ngoài: tên nghiên cứu, tên khảo sát, tên sách,',
+          '  tên tác giả, tên trường, tên mô hình có bản quyền, tên doanh nghiệp cụ thể kèm kết quả,',
+          '  phần trăm, tỉ lệ, xếp hạng. Nếu NGUỒN không nêu thì coi là không căn cứ, kể cả khi nghe hợp lý.',
+          '  Viết lại bằng chính lập luận của ' + self + ', bỏ phần mượn danh, KHÔNG thay bằng nguồn khác.',
+        ]
+      : []),
     '',
     'Nếu có khẳng định không căn cứ: viết lại TOÀN BỘ tin, giữ nguyên xưng hô, giữ nguyên @tên đầu dòng,',
     'giữ các phần có căn cứ, thay phần không căn cứ bằng câu ghi nhận và hẹn ' + self + ' sẽ thông tin lại.',
@@ -336,6 +379,7 @@ export async function getGroupRule(conversationId: string): Promise<GroupRuleSha
     hourEnd: row.hourEnd,
     quoteOriginal: row.quoteOriginal,
     alwaysReply: row.alwaysReply,
+    answerDepth: (ANSWER_DEPTHS.includes(row.answerDepth as AnswerDepth) ? row.answerDepth : 'short') as AnswerDepth,
     speakerRole: row.speakerRole,
     selfPronoun: row.selfPronoun,
     groupPronoun: row.groupPronoun,
@@ -363,6 +407,7 @@ export function validateRuleInput(input: Partial<GroupRuleShape>): string | null
     if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > 23 || s >= e) return 'Khung giờ 0-23, giờ bắt đầu nhỏ hơn giờ kết thúc';
   }
   if (input.alwaysReply !== undefined && typeof input.alwaysReply !== 'boolean') return 'alwaysReply phải là true hoặc false';
+  if (input.answerDepth !== undefined && !ANSWER_DEPTHS.includes(input.answerDepth)) return 'Độ sâu câu trả lời chỉ nhận short hoặc deep';
   if (input.brainEnabled !== undefined && typeof input.brainEnabled !== 'boolean') return 'brainEnabled phải là true hoặc false';
   for (const [key, max, label] of [
     ['speakerRole', 200, 'Vai trò'], ['selfPronoun', 30, 'Tự xưng'],
@@ -386,6 +431,7 @@ export async function upsertGroupRule(orgId: string, conversationId: string, use
     hourEnd: input.hourEnd,
     quoteOriginal: input.quoteOriginal,
     alwaysReply: input.alwaysReply,
+    answerDepth: input.answerDepth,
     speakerRole: input.speakerRole === undefined ? undefined : (input.speakerRole?.trim() || null),
     selfPronoun: input.selfPronoun === undefined ? undefined : (input.selfPronoun?.trim() || null),
     groupPronoun: input.groupPronoun === undefined ? undefined : (input.groupPronoun?.trim() || null),
@@ -596,7 +642,7 @@ export async function evaluateGroupMessage(input: {
       take: HISTORY_LIMIT,
       select: { senderType: true, senderName: true, content: true, contentType: true, sentAt: true, sentVia: true },
     }),
-    pickPlaybook(orgId, batchText, 5),
+    pickPlaybook(orgId, batchText, 5, true),
     rule.brainEnabled ? renderBrainForPrompt(conversationId) : Promise.resolve(''),
   ]);
 
@@ -634,6 +680,7 @@ export async function evaluateGroupMessage(input: {
         instruction: rule.instruction,
         orgInstruction: config.extraInstruction,
         alwaysReply: mustReply,
+        answerDepth: rule.answerDepth,
         persona: {
           speakerRole: rule.speakerRole,
           selfPronoun: rule.selfPronoun,
@@ -642,7 +689,7 @@ export async function evaluateGroupMessage(input: {
         },
       }),
       userPrompt,
-      1200,
+      rule.answerDepth === 'deep' ? 2600 : 1200,
     );
   } catch (err) {
     const d: GroupDecision = { decision: 'failed', reason: `Gọi AI lỗi: ${err instanceof Error ? err.message.slice(0, 200) : 'không rõ'}`, batchSize: workable.length };
@@ -703,6 +750,7 @@ export async function evaluateGroupMessage(input: {
     const v = await verifyGrounding({
       provider: aiConfig.provider, apiKey, model: aiConfig.model,
       reply: parsed.reply, sources, self: rule.selfPronoun,
+      deep: rule.answerDepth === 'deep',
     });
     if (!v) {
       const d: GroupDecision = { decision: 'failed', reason: 'Kiểm duyệt căn cứ không chạy được, không gửi để an toàn', content: parsed.reply, latencyMs: Date.now() - started, batchSize: workable.length };
